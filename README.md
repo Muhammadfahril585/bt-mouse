@@ -29,6 +29,9 @@ Proyek ini memakai Bluetooth.
 - **Drag**: tekan-tahan 0,45 detik, tombol kiri terkunci; ketuk sekali untuk lepas.
 - Gambar mouse di layar yang menyala saat tombol ditekan.
 - Ingat PC terakhir dan mencoba menyambung otomatis.
+- Nama Bluetooth HP bisa diganti sesaat jadi “Fahril Mouse” (bisa dikembalikan).
+- Dijaga foreground service: pendaftaran mouse tidak batal saat kamu pindah ke
+  pengaturan Bluetooth PC untuk memasangkan.
 - Tombol belakang/maju tersedia di descriptor (bit 3 dan 4) bila nanti mau dipakai.
 
 Gestur:
@@ -53,6 +56,8 @@ bt-mouse/
 ├── app/src/main/res/values/strings.xml
 ├── app/src/main/java/com/fahril/btmouse/
 │   ├── MainActivity.java     # UI, izin, tombol, pengiriman laporan
+│   ├── MouseService.java     # foreground service penjaga pendaftaran HID
+│   ├── Hid.java              # instance HidMouse bersama UI + service
 │   ├── HidMouse.java         # BluetoothHidDevice + HID report descriptor
 │   └── MousePadView.java     # area sentuh + gambar mouse + gestur
 ├── app/build.gradle.kts
@@ -94,28 +99,38 @@ APK muncul sebagai artifact/release. Cocok kalau hanya punya HP.
 ## 5. Cara pakai
 
 1. Nyalakan Bluetooth di HP **dan** PC.
-2. Buka aplikasi, izinkan permintaan izin Bluetooth.
-   Status akan berubah jadi: *Siap. Di PC: Bluetooth → Tambah perangkat…*
-3. Di **PC**: Settings → Bluetooth & devices → **Add device** → pilih
-   **“Fahril Mouse”**.
-4. Setelah tersambung, status di HP jadi *Tersambung ke …*. Gerakkan jari di
-   area mouse untuk menggerakkan kursor.
-5. Kalau gagal, tekan **Hubungkan ke PC** → pilih PC yang sudah dipasangkan,
+2. Buka aplikasi, izinkan izin Bluetooth (dan izin notifikasi).
+3. Di **PC**: Settings → Bluetooth & devices → **Add device** → pilih nama
+   **Bluetooth HP-mu** (bukan “Fahril Mouse”). Aplikasi ini tidak membuat
+   perangkat Bluetooth baru — yang tampil di PC selalu nama Bluetooth HP,
+   misalnya “Redmi Note 12” atau nama yang kamu set di pengaturan HP.
+4. Mau PC menampilkan “Fahril Mouse”? Centang
+   **“Tampilkan di PC sebagai ‘Fahril Mouse’”** di aplikasi. Itu mengganti nama
+   Bluetooth HP (bisa dikembalikan dengan menghapus centang). Kalau PC masih
+   melihat nama lama, matikan-nyalakan Bluetooth HP sekali.
+5. Setelah tersambung, status di HP jadi *Tersambung ke …* dan ada notifikasi
+   “Mouse BT”. Gerakkan jari di area mouse untuk menggerakkan kursor.
+6. Kalau gagal, tekan **Hubungkan ke PC** → pilih PC yang sudah dipasangkan,
    atau pilih *“Pasangkan dari PC”* untuk membuat HP bisa ditemukan 5 menit.
 
-Nama perangkat bisa diubah di `HidMouse.DEVICE_NAME`.
+Pendaftaran mouse dijaga oleh **foreground service** (notifikasi “Mouse BT”),
+jadi tidak batal saat kamu pindah ke pengaturan Bluetooth PC untuk memasangkan.
+Menutup aplikasi dari daftar recent juga tidak mematikan mouse selama notifikasi
+masih ada.
 
 ---
 
 ## 6. Kalau bermasalah
 
+- **Nama “Fahril Mouse” tidak muncul di PC** → normal. Windows memakai nama
+  Bluetooth HP. Centang opsi ganti nama di aplikasi kalau mau nama itu.
 - **PC tidak menemukan HP** → pakai menu “Pasangkan dari PC”, HP hanya
-  terlihat selama 5 menit. Jangan tutup aplikasi saat memasangkan.
-- **Tersambung tapi kursor diam** → tutup aplikasi lalu buka lagi; pada
-  beberapa HP, pendaftaran HID batal saat aplikasi tidak di depan. Untuk versi
-  serius, tambahkan foreground service (lihat bagian 7).
-- **Muncul sebagai keyboard, bukan mouse** → hapus perangkat di kedua sisi
-  (PC: Remove device, HP: Forget), lalu pasangkan ulang.
+  terlihat selama 5 menit. Pastikan notifikasi “Mouse BT” masih ada.
+- **Tersambung tapi kursor diam** → hapus pairing di kedua sisi
+  (PC: Remove device, HP: Forget), lalu pasangkan ulang. Cek juga notifikasi
+  “Mouse BT” masih hidup; kalau service dimatikan, pendaftaran HID ikut hilang.
+- **Muncul sebagai keyboard, bukan mouse** → hapus perangkat di kedua sisi,
+  lalu pasangkan ulang.
 - **Samsung / Xiaomi tertentu** → beberapa ROM membatasi peran HID Device;
   coba matikan Battery Saver dan izinkan “Autostart”.
 - **Gulir terasa terbalik** → di `MousePadView.flushScroll()`, ubah
@@ -127,7 +142,7 @@ Nama perangkat bisa diubah di `HidMouse.DEVICE_NAME`.
 
 ## 7. Langkah lanjutan yang disarankan
 
-1. **Foreground service** supaya pendaftaran HID tidak putus saat pindah app.
+1. ~~Foreground service~~ → sudah ada (`MouseService.java`).
 2. **Auto-reconnect** ke PC terakhir saat aplikasi dibuka (sudah ada versi
    dasarnya lewat `connectLastSilently()`).
 3. **Mode keyboard** (pakai `SUBCLASS1_COMBO` + descriptor keyboard) sehingga
@@ -135,3 +150,4 @@ Nama perangkat bisa diubah di `HidMouse.DEVICE_NAME`.
 4. **Mode Wi-Fi opsional**: satu file agen di PC (Python tanpa dependensi,
    memakai `ctypes` + `SendInput`), lalu tambahkan pengirim UDP di app.
    Ini perlu kalau PC tidak punya Bluetooth sama sekali.
+5. Tombol “Matikan” untuk menghentikan service dari notifikasi.

@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -18,7 +19,9 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -33,18 +36,16 @@ public class MainActivity extends Activity
         implements HidMouse.Listener, MousePadView.Listener {
 
     private static final int REQ_PERM = 1;
+    private static final String PREFS = "btmouse";
+    private static final String KEY_RENAME = "rename_adapter";
+    private static final String KEY_ORIG = "orig_adapter_name";
 
-    private static final String[] PERMISSIONS = Build.VERSION.SDK_INT >= 31
-            ? new String[]{
-            Manifest.permission.BLUETOOTH_CONNECT,
-            Manifest.permission.BLUETOOTH_SCAN,
-            Manifest.permission.BLUETOOTH_ADVERTISE}
-            : new String[0];
+    private static final String[] PERMISSIONS = buildPermissions();
 
     private HidMouse hid;
     private TextView status;
     private TextView speedLabel;
-    private Button connectBtn;
+    private CheckBox renameBox;
     private MousePadView pad;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -56,29 +57,70 @@ public class MainActivity extends Activity
     private int accPan;
     private boolean flushPosted;
     private boolean offeredDiscoverable;
+    private boolean ignoreRename;
+
+    private static String[] buildPermissions() {
+        List<String> list = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 31) {
+            list.add(Manifest.permission.BLUETOOTH_CONNECT);
+            list.add(Manifest.permission.BLUETOOTH_SCAN);
+            list.add(Manifest.permission.BLUETOOTH_ADVERTISE);
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            list.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        return list.toArray(new String[0]);
+    }
 
     // ------------------------------------------------------------- siklus
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        hid = new HidMouse(this);
-        hid.setListener(this);
+        hid = Hid.get(this);
         setContentView(buildUi());
-        if (hasPerms()) {
-            hid.start();
+        if (hasBluetoothPerms()) {
+            startMouseService();
         } else {
             requestPermissions(PERMISSIONS, REQ_PERM);
         }
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        hid.addListener(this);
+        hid.replay(this);
+    }
+
+    @Override
+    protected void onStop() {
+        hid.removeListener(this);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
-        if (hid != null) {
-            hid.releaseAll();
-            hid.stop();
-        }
+        // Service tetap hidup supaya mouse tidak putus saat app ditinggal.
+        hid.releaseAll();
         super.onDestroy();
+    }
+
+    private void startMouseService() {
+        Intent intent = new Intent(this, MouseService.class);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                startForegroundService(intent);
+            } else {
+                startService(intent);
+            }
+        } catch (Exception e) {
+            status.setText("Gagal menjalankan service: " + e.getMessage());
+        }
+    }
+
+    private SharedPreferences getPrefs() {
+        return getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     // ------------------------------------------------------------ tampilan
@@ -107,13 +149,25 @@ public class MainActivity extends Activity
         status.setPadding(0, dp(4), 0, dp(10));
         header.addView(status);
 
-        connectBtn = new Button(this);
+        Button connectBtn = new Button(this);
         connectBtn.setText("Hubungkan ke PC");
         connectBtn.setAllCaps(false);
         connectBtn.setOnClickListener(v -> showDevices());
         header.addView(connectBtn, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        renameBox = new CheckBox(this);
+        renameBox.setText("Tampilkan di PC sebagai \"Fahril Mouse\"");
+        renameBox.setTextColor(0xFF9FB0C4);
+        renameBox.setTextSize(12.5f);
+        renameBox.setChecked(getPrefs().getBoolean(KEY_RENAME, false));
+        renameBox.setOnCheckedChangeListener((v, checked) -> applyRename(checked));
+        LinearLayout.LayoutParams renameLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        renameLp.topMargin = dp(4);
+        header.addView(renameBox, renameLp);
 
         root.addView(header);
 
@@ -199,6 +253,50 @@ public class MainActivity extends Activity
 
     private int dp(float value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    // --------------------------------------------------------- nama di PC
+
+    private void applyRename(boolean on) {
+        if (ignoreRename || hid == null) {
+            return;
+        }
+        if (hid.adapterName() == null) {
+            ignoreRename = true;
+            renameBox.setChecked(false);
+            ignoreRename = false;
+            status.setText("Bluetooth belum siap. Tunggu sebentar lalu coba lagi.");
+            return;
+        }
+        SharedPreferences prefs = getPrefs();
+        if (on) {
+            String original = prefs.getString(KEY_ORIG, null);
+            if (original == null) {
+                original = hid.adapterName();
+                if (original != null && !original.equals(HidMouse.DEVICE_NAME)) {
+                    prefs.edit().putString(KEY_ORIG, original).apply();
+                }
+            }
+            boolean ok = hid.renameAdapter(HidMouse.DEVICE_NAME);
+            prefs.edit().putBoolean(KEY_RENAME, ok).apply();
+            if (ok) {
+                status.setText("Nama Bluetooth HP diubah jadi \"" + HidMouse.DEVICE_NAME
+                        + "\". Kalau PC masih melihat nama lama, matikan-nyalakan Bluetooth HP sekali.");
+            } else {
+                ignoreRename = true;
+                renameBox.setChecked(false);
+                ignoreRename = false;
+                Toast.makeText(this, "HP ini tidak mengizinkan penggantian nama Bluetooth",
+                        Toast.LENGTH_LONG).show();
+            }
+        } else {
+            String original = prefs.getString(KEY_ORIG, null);
+            if (original != null) {
+                hid.renameAdapter(original);
+            }
+            prefs.edit().putBoolean(KEY_RENAME, false).apply();
+            status.setText("Nama Bluetooth HP dikembalikan.");
+        }
     }
 
     // ------------------------------------------------------------- tombol
@@ -314,12 +412,21 @@ public class MainActivity extends Activity
             status.setText("Gagal mendaftar sebagai mouse. Matikan-nyalakan Bluetooth, lalu buka ulang aplikasinya.");
             return;
         }
+        if (renameBox != null && renameBox.isChecked() && hid != null) {
+            hid.renameAdapter(HidMouse.DEVICE_NAME);
+        }
         status.setText("Siap. Di PC: Bluetooth → Tambah perangkat → pilih \""
-                + HidMouse.DEVICE_NAME + "\".");
+                + deviceLabel() + "\".");
         if (!offeredDiscoverable) {
             offeredDiscoverable = true;
-            ui.postDelayed(this::makeDiscoverable, 400);
+            ui.postDelayed(this::makeDiscoverable, 600);
         }
+    }
+
+    /** Nama yang akan tampil di PC: nama Bluetooth HP, bukan nama service. */
+    private String deviceLabel() {
+        String name = hid == null ? null : hid.adapterName();
+        return name == null ? "HP ini" : name;
     }
 
     @Override
@@ -335,6 +442,7 @@ public class MainActivity extends Activity
         }
         status.setText("Tersambung ke " + name + ". Silakan gerakkan di area mouse.");
         Toast.makeText(this, "Tersambung ke " + name, Toast.LENGTH_SHORT).show();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (pad != null) {
             pad.setButtons(0);
         }
@@ -343,6 +451,7 @@ public class MainActivity extends Activity
     @Override
     public void onDisconnected() {
         status.setText("Terputus. Tekan \"Hubungkan ke PC\" untuk menyambung lagi.");
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (pad != null) {
             pad.setButtons(0);
         }
@@ -350,7 +459,7 @@ public class MainActivity extends Activity
     }
 
     private void showDevices() {
-        if (!hasPerms()) {
+        if (!hasBluetoothPerms()) {
             requestPermissions(PERMISSIONS, REQ_PERM);
             return;
         }
@@ -401,8 +510,8 @@ public class MainActivity extends Activity
             Intent intent = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
             intent.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300);
             startActivity(intent);
-            status.setText("HP bisa ditemukan selama 5 menit. Di PC: Bluetooth → "
-                    + "Tambah perangkat → \"" + HidMouse.DEVICE_NAME + "\".");
+            status.setText("HP bisa ditemukan 5 menit dengan nama \""
+                    + deviceLabel() + "\". Di PC: Bluetooth → Tambah perangkat.");
         } catch (Exception e) {
             status.setText("Gagal membuat HP bisa ditemukan.");
         }
@@ -410,11 +519,14 @@ public class MainActivity extends Activity
 
     // ------------------------------------------------------------- izin
 
-    private boolean hasPerms() {
+    private boolean hasBluetoothPerms() {
         if (Build.VERSION.SDK_INT < 31) {
             return true;
         }
         for (String permission : PERMISSIONS) {
+            if (!permission.startsWith("android.permission.BLUETOOTH")) {
+                continue;
+            }
             if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
                 return false;
             }
@@ -428,9 +540,9 @@ public class MainActivity extends Activity
         if (requestCode != REQ_PERM) {
             return;
         }
-        if (hasPerms()) {
+        if (hasBluetoothPerms()) {
             status.setText("Mendaftarkan diri sebagai mouse…");
-            hid.start();
+            startMouseService();
         } else {
             status.setText("Izin Bluetooth dibutuhkan supaya HP bisa jadi mouse.");
         }

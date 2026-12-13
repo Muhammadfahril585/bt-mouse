@@ -12,6 +12,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 
 /**
@@ -29,7 +31,7 @@ public class HidMouse {
     private static final String PREFS = "btmouse";
     private static final String KEY_LAST = "last_host";
 
-    /** Nama yang akan muncul di daftar Bluetooth PC. */
+    /** Nama service HID. Nama perangkat yang tampil di PC tetap nama Bluetooth HP. */
     public static final String DEVICE_NAME = "Fahril Mouse";
 
     public interface Listener {
@@ -95,24 +97,47 @@ public class HidMouse {
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Executor executor = main::post;
+    private final List<Listener> listeners = new CopyOnWriteArrayList<>();
 
     private final byte[] report = new byte[5];
     private final byte[] reportMap = toBytes(REPORT_MAP);
 
-    private Listener listener;
     private BluetoothAdapter adapter;
     private BluetoothHidDevice hid;
     private BluetoothDevice host;
     private boolean registered;
     private boolean started;
     private int buttons;
+    private String lastStatus;
 
     public HidMouse(Context context) {
         this.context = context.getApplicationContext();
     }
 
-    public void setListener(Listener listener) {
-        this.listener = listener;
+    public void addListener(Listener listener) {
+        if (listener != null && !listeners.contains(listener)) {
+            listeners.add(listener);
+        }
+    }
+
+    public void removeListener(Listener listener) {
+        listeners.remove(listener);
+    }
+
+    /** Kirim ulang status terakhir ke listener yang baru masuk. */
+    public void replay(Listener listener) {
+        if (listener == null) {
+            return;
+        }
+        if (lastStatus != null) {
+            listener.onStatus(lastStatus);
+        }
+        if (registered) {
+            listener.onRegistered(true);
+        }
+        if (host != null) {
+            listener.onConnected(host);
+        }
     }
 
     // ---------------------------------------------------------------- hidup
@@ -169,9 +194,7 @@ public class HidMouse {
             host = null;
             registered = false;
             emit("Layanan HID terputus.");
-            if (listener != null) {
-                listener.onDisconnected();
-            }
+            fireDisconnected();
         }
     };
 
@@ -199,7 +222,7 @@ public class HidMouse {
         public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean isRegistered) {
             registered = isRegistered;
             Log.d(TAG, "onAppStatusChanged registered=" + isRegistered + " plugged=" + pluggedDevice);
-            if (listener != null) {
+            for (Listener listener : listeners) {
                 listener.onRegistered(isRegistered);
             }
             if (isRegistered) {
@@ -219,16 +242,14 @@ public class HidMouse {
             if (state == BluetoothProfile.STATE_CONNECTED) {
                 host = device;
                 saveLast(device);
-                if (listener != null) {
+                for (Listener listener : listeners) {
                     listener.onConnected(device);
                 }
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                 if (host != null && host.equals(device)) {
                     host = null;
                 }
-                if (listener != null) {
-                    listener.onDisconnected();
-                }
+                fireDisconnected();
             }
         }
 
@@ -269,9 +290,7 @@ public class HidMouse {
         @Override
         public void onVirtualCableUnplug(BluetoothDevice device) {
             host = null;
-            if (listener != null) {
-                listener.onDisconnected();
-            }
+            fireDisconnected();
         }
     };
 
@@ -338,6 +357,35 @@ public class HidMouse {
         return registered;
     }
 
+    // ------------------------------------------------------ nama Bluetooth
+
+    /** Nama Bluetooth HP saat ini (yang dilihat PC saat mencari perangkat). */
+    public String adapterName() {
+        try {
+            return adapter == null ? null : adapter.getName();
+        } catch (SecurityException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Mengubah nama Bluetooth HP. Ini nama perangkat yang tampil di PC,
+     * bukan nama service HID.
+     */
+    public boolean renameAdapter(String name) {
+        try {
+            return adapter != null && adapter.setName(name);
+        } catch (SecurityException e) {
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public BluetoothAdapter adapter() {
+        return adapter;
+    }
+
     // -------------------------------------------------------------- input
 
     /**
@@ -377,6 +425,12 @@ public class HidMouse {
 
     // ------------------------------------------------------------- bantu
 
+    private void fireDisconnected() {
+        for (Listener listener : listeners) {
+            listener.onDisconnected();
+        }
+    }
+
     private void saveLast(BluetoothDevice device) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit()
@@ -385,7 +439,8 @@ public class HidMouse {
     }
 
     private void emit(String message) {
-        if (listener != null) {
+        lastStatus = message;
+        for (Listener listener : listeners) {
             listener.onStatus(message);
         }
     }
