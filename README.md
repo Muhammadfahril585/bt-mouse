@@ -23,9 +23,11 @@ Proyek ini memakai Bluetooth.
 ## 2. Fitur
 
 - Kursor bergerak mengikuti usapan jari (sensitivitas bisa diatur).
+- **Roda gulir di gambar mouse bisa dipakai**: usap naik/turun untuk gulir cepat
+  (dengan momentum), ketuk panah atas/bawah untuk satu langkah, tahan untuk berulang.
 - Klik kiri, klik kanan, klik tengah (tombol besar di bawah + gestur).
 - Klik ganda: ketuk dua kali cepat.
-- **Gulir vertikal dan horizontal** (dua jari).
+- Gulir vertikal dan horizontal lewat dua jari (cadangan).
 - **Drag**: tekan-tahan 0,45 detik, tombol kiri terkunci; ketuk sekali untuk lepas.
 - Gambar mouse di layar yang menyala saat tombol ditekan.
 - Ingat PC terakhir dan mencoba menyambung otomatis.
@@ -42,7 +44,10 @@ Gestur:
 | 1 jari ketuk | klik kiri |
 | ketuk 2× cepat | klik ganda |
 | 1 jari tahan 0,45 s | drag (kunci tombol kiri) |
-| 2 jari geser | gulir atas/bawah + kiri/kanan |
+| **usap roda gulir naik/turun** | **gulir cepat, lanjut sendiri (momentum)** |
+| **ketuk panah atas/bawah di roda** | **gulir 1 langkah** |
+| **tahan panah di roda** | **gulir berulang** |
+| 2 jari geser | gulir + horizontal (cadangan) |
 | 2 jari ketuk | klik kanan |
 | 3 jari ketuk | klik tengah |
 
