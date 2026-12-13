@@ -23,19 +23,31 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build APK
+        run: |
+          if [ -f keystore/mousebt.jks ]; then
+            gradle assembleRelease --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
+
+      - name: Cari APK
+        id: apk
+        run: |
+          FILE=$(find app/build/outputs/apk -name '*.apk' | head -1)
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "nama=$(basename "$FILE")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MouseBT-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: MouseBT
+          path: app/build/outputs/apk/**/*.apk
 
-      - name: Publish APK to release
+      - name: Terbitkan ke release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete v1.0 --yes --cleanup-tag 2>/dev/null || true
-          gh release create v1.0 app/build/outputs/apk/debug/app-debug.apk \
+          gh release create v1.0 "${{ steps.apk.outputs.file }}" \
             --title "Mouse BT v1.0" \
             --notes "APK siap install. Di HP: izinkan pemasangan dari sumber tidak dikenal, lalu buka file APK."

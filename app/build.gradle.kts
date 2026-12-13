@@ -10,13 +10,29 @@ android {
         applicationId = "com.fahril.btmouse"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.2"
+    }
+
+    signingConfigs {
+        create("stable") {
+            val ks = rootProject.file("keystore/mousebt.jks")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = "mousebt123"
+                keyAlias = "mousebt"
+                keyPassword = "mousebt123"
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            val stable = signingConfigs.findByName("stable")
+            if (stable?.storeFile != null) {
+                signingConfig = stable
+            }
         }
     }
 
