@@ -1,0 +1,137 @@
+# Mouse BT — HP Android jadi mouse PC, tanpa install apa pun di PC
+
+Aplikasi Android yang membuat HP berperan sebagai **mouse Bluetooth HID**. PC
+(Windows / macOS / Linux) melihat HP sebagai mouse biasa karena driver HID
+sudah bawaan sistem. **Tidak ada aplikasi yang perlu dipasang di PC.**
+
+---
+
+## 1. Jawaban singkat soal metode
+
+| Metode | Install di PC? | Bisa? | Catatan |
+|---|---|---|---|
+| **Bluetooth HID (dipakai di proyek ini)** | **Tidak** | ✅ | Android 9+ benar-benar bisa jadi perangkat HID. PC langsung mendeteksi sebagai mouse. Ini satu-satunya jalan "cukup install di HP". |
+| Wi-Fi / hotspot, hanya app di HP | Tidak | ❌ | PC tidak punya layanan yang menerima perintah mouse dari jaringan. Tidak ada port/protokol bawaan untuk menyuntik gerakan kursor. Browser di PC juga tidak bisa menggerakkan kursor sistem. |
+| Wi-Fi + agen kecil di PC | Ya (1 file) | ✅ | Perlu server kecil di PC (Python/Node) yang memanggil `SendInput` / `xdotool` / `CGEvent`. Bisa dibuat 1 file tanpa pip, tapi tetap "install sesuatu". |
+| Wi-Fi + RDP / remote desktop | Tidak (built-in) | ⚠️ | Yang terjadi justru sebaliknya: layar PC yang tampil di HP, dan butuh Remote Desktop diaktifkan di PC. |
+
+Jadi: **Bluetooth = tanpa PC install. Wi-Fi = mustahil tanpa bantuan di sisi PC.**
+Proyek ini memakai Bluetooth.
+
+---
+
+## 2. Fitur
+
+- Kursor bergerak mengikuti usapan jari (sensitivitas bisa diatur).
+- Klik kiri, klik kanan, klik tengah (tombol besar di bawah + gestur).
+- Klik ganda: ketuk dua kali cepat.
+- **Gulir vertikal dan horizontal** (dua jari).
+- **Drag**: tekan-tahan 0,45 detik, tombol kiri terkunci; ketuk sekali untuk lepas.
+- Gambar mouse di layar yang menyala saat tombol ditekan.
+- Ingat PC terakhir dan mencoba menyambung otomatis.
+- Tombol belakang/maju tersedia di descriptor (bit 3 dan 4) bila nanti mau dipakai.
+
+Gestur:
+
+| Gerakan | Aksi |
+|---|---|
+| 1 jari geser | gerakkan kursor |
+| 1 jari ketuk | klik kiri |
+| ketuk 2× cepat | klik ganda |
+| 1 jari tahan 0,45 s | drag (kunci tombol kiri) |
+| 2 jari geser | gulir atas/bawah + kiri/kanan |
+| 2 jari ketuk | klik kanan |
+| 3 jari ketuk | klik tengah |
+
+---
+
+## 3. Struktur
+
+```
+bt-mouse/
+├── app/src/main/AndroidManifest.xml
+├── app/src/main/res/values/strings.xml
+├── app/src/main/java/com/fahril/btmouse/
+│   ├── MainActivity.java     # UI, izin, tombol, pengiriman laporan
+│   ├── HidMouse.java         # BluetoothHidDevice + HID report descriptor
+│   └── MousePadView.java     # area sentuh + gambar mouse + gestur
+├── app/build.gradle.kts
+├── build.gradle.kts
+├── settings.gradle.kts
+└── build.sh                  # build APK tanpa Android Studio
+```
+
+Report HID yang dikirim tiap saat (5 byte):
+
+```
+[ tombol ][ dx ][ dy ][ wheel ][ pan ]
+```
+
+---
+
+## 4. Cara build
+
+Syarat: Android 9 (API 28) ke atas, HP punya Bluetooth (dan PC punya
+Bluetooth/dongle BT).
+
+### A. Android Studio
+Buka folder `bt-mouse/`, tunggu Gradle sync, lalu **Build → Build APK**.
+APK ada di `app/build/outputs/apk/debug/`.
+
+### B. Tanpa Android Studio (JDK 17 + Android SDK)
+```bash
+export ANDROID_HOME=$HOME/Android/Sdk
+./build.sh
+adb install -r MouseBT.apk
+```
+
+### C. Tanpa PC sama sekali (GitHub Actions)
+`.github/workflows/build.yml` sudah disiapkan: push folder ini ke repo GitHub,
+APK muncul sebagai artifact/release. Cocok kalau hanya punya HP.
+
+---
+
+## 5. Cara pakai
+
+1. Nyalakan Bluetooth di HP **dan** PC.
+2. Buka aplikasi, izinkan permintaan izin Bluetooth.
+   Status akan berubah jadi: *Siap. Di PC: Bluetooth → Tambah perangkat…*
+3. Di **PC**: Settings → Bluetooth & devices → **Add device** → pilih
+   **“Fahril Mouse”**.
+4. Setelah tersambung, status di HP jadi *Tersambung ke …*. Gerakkan jari di
+   area mouse untuk menggerakkan kursor.
+5. Kalau gagal, tekan **Hubungkan ke PC** → pilih PC yang sudah dipasangkan,
+   atau pilih *“Pasangkan dari PC”* untuk membuat HP bisa ditemukan 5 menit.
+
+Nama perangkat bisa diubah di `HidMouse.DEVICE_NAME`.
+
+---
+
+## 6. Kalau bermasalah
+
+- **PC tidak menemukan HP** → pakai menu “Pasangkan dari PC”, HP hanya
+  terlihat selama 5 menit. Jangan tutup aplikasi saat memasangkan.
+- **Tersambung tapi kursor diam** → tutup aplikasi lalu buka lagi; pada
+  beberapa HP, pendaftaran HID batal saat aplikasi tidak di depan. Untuk versi
+  serius, tambahkan foreground service (lihat bagian 7).
+- **Muncul sebagai keyboard, bukan mouse** → hapus perangkat di kedua sisi
+  (PC: Remove device, HP: Forget), lalu pasangkan ulang.
+- **Samsung / Xiaomi tertentu** → beberapa ROM membatasi peran HID Device;
+  coba matikan Battery Saver dan izinkan “Autostart”.
+- **Gulir terasa terbalik** → di `MousePadView.flushScroll()`, ubah
+  `listener.onScroll(-dir, 0)` menjadi `onScroll(dir, 0)`.
+- **Setelah PC restart** → sambung ulang lewat tombol **Hubungkan ke PC**;
+  sebagian PC tidak auto-reconnect perangkat HID.
+
+---
+
+## 7. Langkah lanjutan yang disarankan
+
+1. **Foreground service** supaya pendaftaran HID tidak putus saat pindah app.
+2. **Auto-reconnect** ke PC terakhir saat aplikasi dibuka (sudah ada versi
+   dasarnya lewat `connectLastSilently()`).
+3. **Mode keyboard** (pakai `SUBCLASS1_COMBO` + descriptor keyboard) sehingga
+   satu HP bisa jadi mouse + keyboard.
+4. **Mode Wi-Fi opsional**: satu file agen di PC (Python tanpa dependensi,
+   memakai `ctypes` + `SendInput`), lalu tambahkan pengirim UDP di app.
+   Ini perlu kalau PC tidak punya Bluetooth sama sekali.
