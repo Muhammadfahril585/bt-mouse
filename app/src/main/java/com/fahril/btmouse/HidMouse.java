@@ -44,18 +44,21 @@ public class HidMouse {
         void onDisconnected();
     }
 
+    /** ID laporan HID. */
+    private static final int ID_MOUSE = 1;
+    private static final int ID_KEYBOARD = 2;
+
     /**
-     * HID Report Descriptor untuk mouse:
-     * byte 0 = tombol (bit0 kiri, bit1 kanan, bit2 tengah, bit3 back, bit4 forward)
-     * byte 1 = gerak X (-127..127)
-     * byte 2 = gerak Y (-127..127)
-     * byte 3 = gulir vertikal (-127..127)
-     * byte 4 = gulir horizontal / pan (-127..127)
+     * HID Report Descriptor combo: mouse (Report ID 1) + keyboard (Report ID 2).
+     * Mouse  : [id=1][buttons][x][y][wheel][pan]
+     * Keyboard: [id=2][modifier][reserved][key1..key6]
      */
     private static final int[] REPORT_MAP = {
+            // ---- Mouse (Report ID 1)
             0x05, 0x01,        // Usage Page (Generic Desktop)
             0x09, 0x02,        // Usage (Mouse)
             0xA1, 0x01,        // Collection (Application)
+            0x85, ID_MOUSE,    //   Report ID (1)
             0x09, 0x01,        //   Usage (Pointer)
             0xA1, 0x00,        //   Collection (Physical)
             0x05, 0x09,        //     Usage Page (Button)
@@ -91,6 +94,32 @@ public class HidMouse {
             0x95, 0x01,        //     Report Count (1)
             0x81, 0x06,        //     Input (Data,Var,Rel)
             0xC0,              //   End Collection
+            0xC0,              // End Collection
+
+            // ---- Keyboard (Report ID 2)
+            0x05, 0x01,        // Usage Page (Generic Desktop)
+            0x09, 0x06,        // Usage (Keyboard)
+            0xA1, 0x01,        // Collection (Application)
+            0x85, ID_KEYBOARD, //   Report ID (2)
+            0x05, 0x07,        //   Usage Page (Key Codes)
+            0x19, 0xE0,        //   Usage Minimum (224) LeftControl
+            0x29, 0xE7,        //   Usage Maximum (231) Right GUI
+            0x15, 0x00,        //   Logical Minimum (0)
+            0x25, 0x01,        //   Logical Maximum (1)
+            0x75, 0x01,        //   Report Size (1)
+            0x95, 0x08,        //   Report Count (8)
+            0x81, 0x02,        //   Input (Data,Var,Abs) modifier byte
+            0x95, 0x01,        //   Report Count (1)
+            0x75, 0x08,        //   Report Size (8)
+            0x81, 0x01,        //   Input (Const) reserved byte
+            0x95, 0x06,        //   Report Count (6)
+            0x75, 0x08,        //   Report Size (8)
+            0x15, 0x00,        //   Logical Minimum (0)
+            0x25, 0x65,        //   Logical Maximum (101)
+            0x05, 0x07,        //   Usage Page (Key Codes)
+            0x19, 0x00,        //   Usage Minimum (0)
+            0x29, 0x65,        //   Usage Maximum (101)
+            0x81, 0x00,        //   Input (Data,Array) key codes
             0xC0               // End Collection
     };
 
@@ -99,7 +128,8 @@ public class HidMouse {
     private final Executor executor = main::post;
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
 
-    private final byte[] report = new byte[5];
+    private final byte[] mouse = new byte[5];
+    private final byte[] keyboard = new byte[8];
     private final byte[] reportMap = toBytes(REPORT_MAP);
 
     private BluetoothAdapter adapter;
@@ -204,16 +234,16 @@ public class HidMouse {
         }
         BluetoothHidDeviceAppSdpSettings sdp = new BluetoothHidDeviceAppSdpSettings(
                 DEVICE_NAME,
-                "Mouse nirkabel dari HP Android",
+                "Mouse dan keyboard nirkabel dari HP Android",
                 "Fahril",
-                BluetoothHidDevice.SUBCLASS1_MOUSE,
+                BluetoothHidDevice.SUBCLASS1_COMBO,
                 reportMap);
         try {
             hid.registerApp(sdp, null, null, executor, callback);
         } catch (SecurityException e) {
             emit("Izin Bluetooth belum diberikan.");
         } catch (Exception e) {
-            emit("Gagal mendaftar sebagai mouse: " + e.getMessage());
+            emit("Gagal mendaftar sebagai mouse/keyboard: " + e.getMessage());
         }
     }
 
@@ -389,7 +419,7 @@ public class HidMouse {
     // -------------------------------------------------------------- input
 
     /**
-     * Kirim satu laporan ke PC.
+     * Kirim laporan mouse ke PC.
      *
      * @param buttonMask bit0 kiri, bit1 kanan, bit2 tengah, bit3 back, bit4 forward
      * @param dx         gerak horizontal, -127..127
@@ -402,13 +432,13 @@ public class HidMouse {
             return false;
         }
         buttons = buttonMask & 0x1F;
-        report[0] = (byte) buttons;
-        report[1] = (byte) clamp(dx);
-        report[2] = (byte) clamp(dy);
-        report[3] = (byte) clamp(wheel);
-        report[4] = (byte) clamp(pan);
+        mouse[0] = (byte) buttons;
+        mouse[1] = (byte) clamp(dx);
+        mouse[2] = (byte) clamp(dy);
+        mouse[3] = (byte) clamp(wheel);
+        mouse[4] = (byte) clamp(pan);
         try {
-            return hid.sendReport(host, 0, report);
+            return hid.sendReport(host, ID_MOUSE, mouse);
         } catch (SecurityException e) {
             return false;
         } catch (Exception e) {
@@ -416,11 +446,43 @@ public class HidMouse {
         }
     }
 
-    /** Lepas semua tombol (dipakai saat aplikasi ditutup). */
+    /** Kirim laporan keyboard (modifier + sampai 6 key code). */
+    public boolean sendKey(int modifier, int... keys) {
+        if (hid == null || host == null) {
+            return false;
+        }
+        keyboard[0] = (byte) (modifier & 0xFF);
+        keyboard[1] = 0;
+        for (int i = 0; i < 6; i++) {
+            keyboard[2 + i] = (byte) ((keys != null && i < keys.length) ? (keys[i] & 0xFF) : 0);
+        }
+        try {
+            return hid.sendReport(host, ID_KEYBOARD, keyboard);
+        } catch (SecurityException e) {
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Tekan lalu lepas satu tombol keyboard. */
+    public boolean tapKey(int modifier, int key) {
+        boolean down = sendKey(modifier, key);
+        boolean up = sendKey(0);
+        return down && up;
+    }
+
+    /** Tekan lalu lepas tombol keyboard tanpa modifier. */
+    public boolean tapKey(int key) {
+        return tapKey(0, key);
+    }
+
+    /** Lepas semua tombol mouse dan keyboard. */
     public void releaseAll() {
         if (buttons != 0) {
             send(0, 0, 0, 0, 0);
         }
+        sendKey(0);
     }
 
     // ------------------------------------------------------------- bantu
