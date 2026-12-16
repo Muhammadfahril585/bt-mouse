@@ -272,9 +272,12 @@ public class HidMouse {
             if (state == BluetoothProfile.STATE_CONNECTED) {
                 host = device;
                 saveLast(device);
+                emit("Tersambung ke " + deviceName(device) + ".");
                 for (Listener listener : listeners) {
                     listener.onConnected(device);
                 }
+            } else if (state == BluetoothProfile.STATE_CONNECTING) {
+                emit("Menyambungkan ke " + deviceName(device) + "…");
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                 if (host != null && host.equals(device)) {
                     host = null;
@@ -285,31 +288,42 @@ public class HidMouse {
 
         @Override
         public void onGetReport(BluetoothDevice device, byte type, byte id, int bufferSize) {
-            // PC kadang minta laporan awal. Balas dengan laporan kosong.
+            // PC kadang minta laporan awal. Balas dengan ukuran yang benar.
             if (hid == null) {
                 return;
             }
-            if (type == BluetoothHidDevice.REPORT_TYPE_OUTPUT) {
+            if (type != BluetoothHidDevice.REPORT_TYPE_INPUT) {
                 hid.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ);
-            } else {
-                int size = Math.max(0, Math.min(bufferSize, 64));
-                hid.replyReport(device, type, id, new byte[size]);
+                return;
             }
+            byte[] data;
+            if (id == ID_MOUSE) {
+                data = new byte[5];
+            } else if (id == ID_KEYBOARD) {
+                data = new byte[8];
+            } else {
+                data = new byte[Math.max(0, Math.min(bufferSize, 8))];
+            }
+            hid.replyReport(device, type, id, data);
         }
 
         @Override
         public void onSetReport(BluetoothDevice device, byte type, byte id, byte[] data) {
-            // Tidak dipakai untuk mouse; abaikan dengan tenang.
+            // PC bisa mengirim SET_REPORT (mis. LED keyboard). Harus dibalas,
+            // kalau tidak channel kontrol bisa timeout lalu PC memutus koneksi.
             Log.d(TAG, "onSetReport type=" + type + " id=" + id);
+            if (hid != null) {
+                try {
+                    hid.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS);
+                } catch (Exception ignored) {
+                }
+            }
         }
 
         @Override
         public void onSetProtocol(BluetoothDevice device, byte protocol) {
-            // Kita hanya mendukung report protocol (5 byte). Kalau host minta
-            // boot protocol, tolak supaya host tetap di report protocol.
-            if (protocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE && hid != null) {
-                hid.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ);
-            }
+            // Terima saja; kita tetap kirim report format biasa.
+            Log.d(TAG, "onSetProtocol " + protocol);
         }
 
         @Override
@@ -486,6 +500,16 @@ public class HidMouse {
     }
 
     // ------------------------------------------------------------- bantu
+
+    private String deviceName(BluetoothDevice device) {
+        if (device == null) return "PC";
+        try {
+            String name = device.getName();
+            return name == null ? device.getAddress() : name;
+        } catch (SecurityException e) {
+            return device.getAddress();
+        }
+    }
 
     private void fireDisconnected() {
         for (Listener listener : listeners) {
